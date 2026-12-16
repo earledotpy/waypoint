@@ -9,8 +9,8 @@ CREATE TABLE skill_edge (
     id           TEXT PRIMARY KEY NOT NULL,
 
     -- Direction: for "A is a prerequisite of B", from_node_id is A and
-    -- to_node_id is B. The arrow points the way you learn, from what comes
-    -- first to what it unlocks (issue #41, "How I5 checks for a cycle").
+    -- to_node_id is B. The edge points the way you learn, from what comes
+    -- first to what comes next (issue #41, "How I5 checks for a cycle").
     --
     -- The REFERENCES (docs/learning/concepts/foreign-keys.md) only work
     -- because `prepare` in src/db.rs runs

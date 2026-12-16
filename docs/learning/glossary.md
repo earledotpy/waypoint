@@ -417,7 +417,7 @@ Short for *universally unique identifier*: a long id, like `0192f4a8-7c3e-7b21-9
 
 A name that holds a value.
 
-**In Python:** `x = 3`. In Rust it's `let x = 3;`, and the value can't be changed later unless you write `let mut x = 3;`. In TypeScript it's `const x = 3;`, or `let` for one that changes.
+**In Python:** `x = 3`. In Rust it's `let x = 3;` (or `const X: &str = "…";` for a fixed value known when compiling), and the value can't be changed later unless you write `let mut x = 3;`. In TypeScript it's `const x = 3;`, or `let` for one that changes.
 
 ## Words with their own concept note
 
@@ -430,6 +430,7 @@ These are Rust or TypeScript constructs rather than general programming words. E
 | Cargo, workspace | [Cargo workspace](concepts/cargo-workspace.md) |
 | CI, continuous integration | [Continuous integration](concepts/continuous-integration.md) |
 | `enum`, variant, `match` | [Enums and `match`](concepts/enums-and-match.md) |
+| Foreign key, `REFERENCES` | [Foreign keys](concepts/foreign-keys.md) |
 | JSX | [JSX](concepts/jsx.md) |
 | `async`, `await`, promise | [Promises and `async` / `await`](concepts/promises-and-async-await.md) |
 | `useState`, `useEffect` | [React state and effects](concepts/react-state-and-effect.md) |
