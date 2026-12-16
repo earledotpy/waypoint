@@ -4,13 +4,15 @@
 //! tests), so every connection gets the same settings and the same schema
 //! (architecture doc §2 and §6). Nothing else should call rusqlite's
 //! `Connection::open` directly.
-//! See docs/learning/concepts/sqlite-migrations.md, and borrowing.md for
-//! the `&Path` / `&mut conn` / `mut conn` in the signatures below.
+//! See docs/learning/concepts/sqlite-migrations.md, closures.md for the
+//! `|row| …` closures, and borrowing.md for the `&Path` / `&mut conn` /
+//! `mut conn` in the signatures below.
 
 use std::path::Path;
 
-use rusqlite::Connection;
-use rusqlite_migration::{M, Migrations};
+use rusqlite::{Connection, Transaction};
+use rusqlite_migration::{HookResult, M, Migrations};
+use uuid::Uuid;
 
 use crate::error::DomainError;
 
@@ -25,7 +27,44 @@ fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(include_str!("../migrations/0001_create_skill_node.sql")),
         M::up(include_str!("../migrations/0002_create_skill_edge.sql")),
+        // Migration 3 also backfills one creation event per pre-existing node.
+        // `backfill_creation_events` is passed by name (no parentheses), so
+        // `rusqlite_migration` calls it right after the SQL runs, inside the
+        // same transaction.
+        M::up_with_hook(
+            include_str!("../migrations/0003_create_node_state_event.sql"),
+            backfill_creation_events,
+        ),
     ])
+}
+
+/// Writes one creation event per node that already existed before migration 3.
+///
+/// This is Rust rather than SQL because every `id` must be a UUIDv7
+/// (ADR 0002), and SQLite has no built-in way to generate one. Because it runs
+/// as a `rusqlite_migration` hook inside migration 3's transaction, any
+/// failure rolls back both the table creation and the inserts, leaving the
+/// database untouched at version 2.
+fn backfill_creation_events(tx: &Transaction) -> HookResult {
+    let mut select = tx.prepare(
+        "SELECT id, state, created_at
+         FROM skill_node
+         ORDER BY created_at, id",
+    )?;
+    let existing_nodes: Vec<(String, String, String)> = select
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut insert = tx.prepare(
+        "INSERT INTO node_state_event
+             (id, node_id, from_state, to_state, actor, cause_ref, reason, at)
+         VALUES (?1, ?2, NULL, ?3, 'human', NULL, NULL, ?4)",
+    )?;
+    for (node_id, state, created_at) in existing_nodes {
+        let event_id = Uuid::now_v7().to_string();
+        insert.execute((&event_id, &node_id, &state, &created_at))?;
+    }
+    Ok(())
 }
 
 /// Opens (or creates) the database file at `path`, ready to use.
@@ -104,20 +143,22 @@ mod tests {
         )
     }
 
-    // Ids for the skill_edge tests. Real ids are UUIDv7s made by the domain
+    // Ids for the schema tests. Real ids are UUIDv7s made by the domain
     // layer; these only need to be different from each other.
     const FOR_LOOP: &str = "0199a1b2-0000-7000-8000-000000000001";
     const FUNCTION: &str = "0199a1b2-0000-7000-8000-000000000002";
     const EDGE_1: &str = "0199a1b2-0000-7000-8000-0000000000e1";
     const EDGE_2: &str = "0199a1b2-0000-7000-8000-0000000000e2";
+    const EVENT_1: &str = "0199a1b2-0000-7000-8000-0000000000f1";
 
     #[test]
     fn open_in_memory_creates_every_table() {
         let conn = open_in_memory().unwrap();
 
-        assert_eq!(user_version(&conn), 2);
+        assert_eq!(user_version(&conn), 3);
         assert!(table_exists(&conn, "skill_node"));
         assert!(table_exists(&conn, "skill_edge"));
+        assert!(table_exists(&conn, "node_state_event"));
     }
 
     #[test]
@@ -126,13 +167,14 @@ mod tests {
         let path = dir.path().join("waypoint.db");
 
         let first = open(&path).unwrap();
-        assert_eq!(user_version(&first), 2);
+        assert_eq!(user_version(&first), 3);
         drop(first);
 
         let second = open(&path).unwrap();
-        assert_eq!(user_version(&second), 2);
+        assert_eq!(user_version(&second), 3);
         assert!(table_exists(&second, "skill_node"));
         assert!(table_exists(&second, "skill_edge"));
+        assert!(table_exists(&second, "node_state_event"));
     }
 
     #[test]
@@ -246,5 +288,139 @@ mod tests {
                 .contains("CHECK constraint failed: edge_type"),
             "expected the edge_type CHECK to fail, got: {error}"
         );
+    }
+
+    #[test]
+    fn backfill_writes_one_creation_event_per_existing_node() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        // Stop at version 2 to mimic a database that already had nodes before
+        // `node_state_event` existed.
+        migrations().to_version(&mut conn, 2).unwrap();
+
+        let first_at = "2026-09-23T10:00:00.000Z";
+        let second_at = "2026-09-24T15:30:00.000Z";
+        conn.execute(
+            "INSERT INTO skill_node (id, title, state, created_at)
+             VALUES (?1, 'Write a for loop', 'available', ?2)",
+            [FOR_LOOP, first_at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO skill_node (id, title, state, created_at)
+             VALUES (?1, 'Write a function', 'in_progress', ?2)",
+            [FUNCTION, second_at],
+        )
+        .unwrap();
+
+        migrations().to_latest(&mut conn).unwrap();
+
+        struct BackfilledEvent {
+            id: String,
+            node_id: String,
+            from_state: Option<String>,
+            to_state: String,
+            actor: String,
+            cause_ref: Option<String>,
+            reason: Option<String>,
+            at: String,
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, node_id, from_state, to_state, actor, cause_ref, reason, at
+                 FROM node_state_event
+                 ORDER BY at, node_id",
+            )
+            .unwrap();
+        let events = stmt
+            .query_map([], |row| {
+                Ok(BackfilledEvent {
+                    id: row.get(0)?,
+                    node_id: row.get(1)?,
+                    from_state: row.get(2)?,
+                    to_state: row.get(3)?,
+                    actor: row.get(4)?,
+                    cause_ref: row.get(5)?,
+                    reason: row.get(6)?,
+                    at: row.get(7)?,
+                })
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+
+        assert_eq!(events.len(), 2);
+
+        assert_eq!(
+            events[0].id.len(),
+            36,
+            "expected a UUIDv7, got {:?}",
+            events[0].id
+        );
+        assert_eq!(events[0].node_id, FOR_LOOP);
+        assert_eq!(events[0].from_state, None);
+        assert_eq!(events[0].to_state, "available");
+        assert_eq!(events[0].actor, "human");
+        assert_eq!(events[0].cause_ref, None);
+        assert_eq!(events[0].reason, None);
+        assert_eq!(events[0].at, first_at);
+
+        assert_eq!(
+            events[1].id.len(),
+            36,
+            "expected a UUIDv7, got {:?}",
+            events[1].id
+        );
+        assert_ne!(events[0].id, events[1].id);
+        assert_eq!(events[1].node_id, FUNCTION);
+        assert_eq!(events[1].from_state, None);
+        assert_eq!(events[1].to_state, "in_progress");
+        assert_eq!(events[1].actor, "human");
+        assert_eq!(events[1].cause_ref, None);
+        assert_eq!(events[1].reason, None);
+        assert_eq!(events[1].at, second_at);
+    }
+
+    #[test]
+    fn backfill_on_an_empty_database_writes_nothing() {
+        let conn = open_in_memory().unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM node_state_event", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn node_state_event_rejects_unknown_actor() {
+        let conn = open_in_memory().unwrap();
+        insert_node(&conn, FOR_LOOP);
+
+        let result = conn.execute(
+            "INSERT INTO node_state_event (id, node_id, from_state, to_state, actor, at)
+             VALUES (?1, ?2, NULL, 'available', 'ai', '2026-10-07T10:00:00.000Z')",
+            [EVENT_1, FOR_LOOP],
+        );
+
+        let error = result.unwrap_err();
+        assert!(
+            error.to_string().contains("CHECK constraint failed: actor"),
+            "expected the actor CHECK to fail, got: {error}"
+        );
+    }
+
+    #[test]
+    fn node_state_event_allows_null_from_state() {
+        let conn = open_in_memory().unwrap();
+        insert_node(&conn, FOR_LOOP);
+
+        conn.execute(
+            "INSERT INTO node_state_event (id, node_id, from_state, to_state, actor, at)
+             VALUES (?1, ?2, NULL, 'available', 'human', '2026-10-07T10:00:00.000Z')",
+            [EVENT_1, FOR_LOOP],
+        )
+        .unwrap();
     }
 }

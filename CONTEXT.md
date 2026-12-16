@@ -48,6 +48,10 @@ _Avoid_: mastered, done, complete, passed, stale
 The only automatic state change: Locked ↔ Available, driven purely by prerequisites being evidenced, added or removed. It is always logged.
 _Avoid_: auto-unlock
 
+**State change**:
+One recorded move of a node from one state to another, including its creation. A node's state changes, oldest first, are its **history**.
+_Avoid_: transition log, audit entry
+
 **Retired**:
 A node permanently taken out of the active graph without being deleted. It is frozen in its last state, keeps its history, and never counts as anyone's prerequisite. Retirement is final: a replacement is a new node. Retired is a mark on the node, not a fifth state.
 _Avoid_: deleted, archived
