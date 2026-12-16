@@ -46,7 +46,7 @@ A small [function](#function) written in place, without a name, usually handed s
 
 **In Python:** `lambda e: str(e)`.
 
-**In Waypoint:** `.map_err(|e| e.to_string())` in a Tauri command. The `|e| e.to_string()` part is a closure: "given `e`, turn it into text".
+**In Waypoint:** `.map_err(|e| e.to_string())` in a Tauri command, and `|row| …` in `db.rs` to read SQLite rows. See the [Closures](concepts/closures.md) note.
 
 ### Column
 
@@ -184,6 +184,14 @@ A rule about the data that must always be true, whatever happens. If an invarian
 Short for *inter-process communication*: two programs, or two halves of one, passing messages to each other.
 
 **In Waypoint:** the screen asks Rust to do something by calling [Tauri](#tauri)'s `invoke`, and the message travels as [JSON](#json). See the [Tauri commands](concepts/tauri-command.md) note.
+
+### Iterator
+
+Something that produces values one at a time as you ask for them, instead of building a whole list up front.
+
+**In Python:** what a `for` loop walks through, or what a generator gives you.
+
+**In Waypoint:** `query_map` hands back an iterator of database [rows](#table-row-and-column), and `.collect()` walks through it to build a list (`Vec`). See the [Closures](concepts/closures.md) note.
 
 ## J–P
 
@@ -399,6 +407,14 @@ A group of [database](#database) changes that all happen, or none do. Think of a
 
 **In Python:** with `sqlite3`, `with conn:` commits the changes if the block finishes, and rolls them back if it raises an [exception](#error-and-exception).
 
+### Tuple
+
+A fixed-size group of values packed together in order, written in parentheses. Unlike a list, its length doesn't change, and each slot can hold a different [type](#type).
+
+**In Python:** `(node_id, state, created_at)` — written the exact same way as in Rust.
+
+**In Waypoint:** `backfill_creation_events` reads each existing node as a three-value tuple `(id, state, created_at)`.
+
 ### Type
 
 What kind of value something is: a whole number, a [string](#string), a list, a `SkillNode`. The type decides what you can do with the value. A *type checker* is a tool that reads the code and makes sure every value is only used in ways its type allows.
@@ -429,6 +445,7 @@ These are Rust or TypeScript constructs rather than general programming words. E
 | `&str`, `&Connection` in a signature | [Borrowing in signatures](concepts/borrowing-in-signatures.md) |
 | Cargo, workspace | [Cargo workspace](concepts/cargo-workspace.md) |
 | CI, continuous integration | [Continuous integration](concepts/continuous-integration.md) |
+| Closure, `\|x\| …` | [Closures](concepts/closures.md) |
 | `enum`, variant, `match` | [Enums and `match`](concepts/enums-and-match.md) |
 | Foreign key, `REFERENCES` | [Foreign keys](concepts/foreign-keys.md) |
 | JSX | [JSX](concepts/jsx.md) |
